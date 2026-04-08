@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>卡通生态拖动游戏</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="m-0 p-0 overflow-hidden bg-[#e6f7ff] select-none">
+    <div id="game-container" class="w-screen h-screen relative"></div>
+
+    <script>
+        // 元素配置
+        const elementsConfig = [
+            { type: 'grass', name: '青草', count: 5, size: 40 },
+            { type: 'apple', name: '苹果', count: 5, size: 36 },
+            { type: 'rabbit', name: '兔子', count: 3, size: 48 },
+            { type: 'cow', name: '牛', count: 1, size: 60 },
+            { type: 'fox', name: '狐狸', count: 1, size: 56 },
+            { type: 'human', name: '人', count: 1, size: 52 }
+        ];
+
+        // 正确食物链：谁吃谁
+        const foodChain = {
+            // 被吃者: [吃它的动物]
+            grass: ['rabbit', 'cow'],    // 青草被兔子、牛吃
+            apple: ['cow', 'human'],      // 苹果被牛、人吃
+            rabbit: ['fox', 'human'],     // 兔子被狐狸、人吃
+            cow: ['human'],               // 牛被人吃
+            fox: [],                      // 狐狸不被吃
+            human: []                     // 人不被吃
+        };
+
+        // 表情图标
+        const emojis = {
+            grass: '🌿',
+            apple: '🍎',
+            rabbit: '🐇',
+            cow: '🐄',
+            fox: '🦊',
+            human: '👨'
+        };
+
+        const elements = [];
+
+        // 初始化游戏
+        function initGame() {
+            const container = document.getElementById('game-container');
+            let id = 0;
+
+            elementsConfig.forEach(config => {
+                for (let i = 0; i < config.count; i++) {
+                    const element = createElement(config.type, id++, config.size);
+                    elements.push(element);
+                    container.appendChild(element.element);
+                }
+            });
+
+            enableDragging();
+            startCollisionDetection();
+        }
+
+        // 创建元素（初始不重叠）
+        function createElement(type, id, size) {
+            const element = document.createElement('div');
+            
+            let left, top;
+            let attempts = 0;
+            const spacing = 20; // 元素间距
+
+            // 自动避开其他元素
+            while (attempts < 100) {
+                left = Math.random() * (window.innerWidth - size);
+                top = Math.random() * (window.innerHeight - size);
+                
+                let overlap = false;
+                for (const item of elements) {
+                    const itemLeft = parseFloat(item.element.style.left);
+                    const itemTop = parseFloat(item.element.style.top);
+                    const dx = Math.abs(left - itemLeft);
+                    const dy = Math.abs(top - itemTop);
+                    if (dx < size + spacing && dy < size + spacing) {
+                        overlap = true;
+                        break;
+                    }
+                }
+                if (!overlap) break;
+                attempts++;
+            }
+
+            Object.assign(element.style, {
+                position: 'absolute',
+                left: `${left}px`,
+                top: `${top}px`,
+                width: `${size}px`,
+                height: `${size}px`,
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                fontSize: `${size * 0.8}px`,
+                cursor: 'move',
+                transition: 'transform 0.3s, opacity 0.3s',
+                userSelect: 'none',
+                zIndex: 10
+            });
+
+            element.textContent = emojis[type];
+            element.dataset.type = type;
+            element.dataset.id = id;
+
+            return { element, type, id, size, active: true };
+        }
+
+        // 拖动功能
+        function enableDragging() {
+            elements.forEach(item => {
+                const el = item.element;
+                let dragging = false, ox, oy;
+
+                el.addEventListener('mousedown', e => {
+                    if (!item.active) return;
+                    dragging = true;
+                    ox = e.clientX - el.getBoundingClientRect().left;
+                    oy = e.clientY - el.getBoundingClientRect().top;
+                    el.style.zIndex = 20;
+                    e.preventDefault();
+                });
+
+                document.addEventListener('mousemove', e => {
+                    if (!dragging || !item.active) return;
+                    const x = e.clientX - ox;
+                    const y = e.clientY - oy;
+                    const maxX = window.innerWidth - item.size;
+                    const maxY = window.innerHeight - item.size;
+                    el.style.left = `${Math.max(0, Math.min(x, maxX))}px`;
+                    el.style.top = `${Math.max(0, Math.min(y, maxY))}px`;
+                });
+
+                document.addEventListener('mouseup', () => {
+                    if (dragging) {
+                        dragging = false;
+                        el.style.zIndex = 10;
+                    }
+                });
+            });
+        }
+
+        // 碰撞检测
+        function startCollisionDetection() {
+            setInterval(checkAllCollisions, 50);
+        }
+
+        function checkAllCollisions() {
+            for (let i = 0; i < elements.length; i++) {
+                const a = elements[i];
+                if (!a.active) continue;
+
+                for (let j = i + 1; j < elements.length; j++) {
+                    const b = elements[j];
+                    if (!b.active) continue;
+
+                    if (isColliding(a, b)) {
+                        handleCorrectCollision(a, b);
+                    }
+                }
+            }
+        }
+
+        function isColliding(a, b) {
+            const r1 = a.element.getBoundingClientRect();
+            const r2 = b.element.getBoundingClientRect();
+            return !(r1.right < r2.left || r1.left > r2.right || r1.bottom < r2.top || r1.top > r2.bottom);
+        }
+
+        // ✅ 正确逻辑：被吃者消失
+        function handleCorrectCollision(a, b) {
+            // 如果 a 是被吃者，且 b 是捕食者 → a 消失
+            if (foodChain[a.type]?.includes(b.type)) {
+                vanish(a);
+            }
+            // 如果 b 是被吃者，且 a 是捕食者 → b 消失
+            else if (foodChain[b.type]?.includes(a.type)) {
+                vanish(b);
+            }
+        }
+
+        // 消失动画
+        function vanish(item) {
+            if (!item.active) return;
+            item.active = false;
+            item.element.style.transform = 'scale(0)';
+            item.element.style.opacity = '0';
+            setTimeout(() => item.element.remove(), 300);
+        }
+
+        window.addEventListener('load', initGame);
+    </script>
+</body>
+</html>
